@@ -49,7 +49,7 @@ async def _async_register_card_resource(hass: HomeAssistant) -> None:
     {
         vol.Required("type"): "radarr_sonarr_activity/activity",
         vol.Required("apps"): vol.All([vol.In(["radarr", "sonarr"])], vol.Length(min=1, max=2)),
-        vol.Required("sections"): vol.All([vol.In(["queue", "history"])], vol.Length(min=1, max=2)),
+        vol.Required("sections"): vol.All([vol.In(["queue", "history", "library"])], vol.Length(min=1, max=2)),
     }
 )
 @websocket_api.async_response

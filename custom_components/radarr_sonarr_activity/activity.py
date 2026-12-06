@@ -1,6 +1,8 @@
 """Read queue and history from Home Assistant's configured Radarr/Sonarr servers."""
 
 import asyncio
+from datetime import datetime, timezone
+from time import monotonic
 from urllib.parse import urlsplit
 
 from aiohttp import ClientError
@@ -94,5 +96,83 @@ async def read_activity(hass, apps, sections):
             missing.append(app)
         for entry in entries:
             for section in dict.fromkeys(sections):
-                batches.append(fetch_section(hass, entry, section))
+                batches.append(library_source(hass, entry) if section == "library" else fetch_section(hass, entry, section))
     return {"sources": await asyncio.gather(*batches), "missing": missing}
+
+async def library_snapshot(hass, entry):
+    """Classify Radarr movies and Sonarr episodes across the library."""
+    app = entry.domain
+    base = entry.data[CONF_URL].rstrip("/")
+    if not base.endswith("/api/v3"):
+        base += "/api/v3"
+    session = async_get_clientsession(hass, entry.data.get(CONF_VERIFY_SSL, True))
+
+    async def get(path, **params):
+        async with asyncio.timeout(15):
+            async with session.get(f"{base}/{path}", params=params,
+                                   headers={"X-Api-Key": entry.data[CONF_API_KEY]},
+                                   allow_redirects=False) as response:
+                if response.status != 200:
+                    raise ValueError(f"HTTP {response.status}")
+                return await response.json()
+
+    queued = set()
+    page = 1
+    while True:
+        batch = await get("queue", page=page, pageSize=100)
+        records = batch["records"]
+        id_field = "movieId" if app == "radarr" else "episodeId"
+        queued.update(row[id_field] for row in records if row.get(id_field))
+        if not records or page * 100 >= batch["totalRecords"]:
+            break
+        page += 1
+
+    groups = {}
+    now = datetime.now(timezone.utc)
+
+    def collect(media, unit, released, monitored, episode=None):
+        if unit["id"] in queued:
+            category = "queued"
+        elif unit.get("hasFile"):
+            category = "downloaded" if monitored else "unmonitored"
+        elif released is False:
+            category = "unreleased"
+        elif released is True:
+            category = "missing" if monitored else "optional"
+        else:
+            return
+        key = (category, media["id"])
+        if key not in groups:
+            groups[key] = {"title": media["title"], "poster": poster_url(media),
+                           "media_id": media["id"], "category": category, "episodes": []}
+        if episode:
+            groups[key]["episodes"].append(episode)
+
+    if app == "radarr":
+        for movie in await get("movie"):
+            collect(movie, movie, movie.get("isAvailable"), movie.get("monitored"))
+    else:
+        series = await get("series")
+        async def collect_series(show):
+            for ep in await get("episode", seriesId=show["id"]):
+                date = ep.get("airDateUtc")
+                released = datetime.fromisoformat(date.replace("Z", "+00:00")) <= now if date else None
+                collect(show, ep, released, show.get("monitored") and ep.get("monitored"),
+                        f"S{ep['seasonNumber']:02}E{ep['episodeNumber']:02}")
+        for offset in range(0, len(series), 4):
+            await asyncio.gather(*(collect_series(show) for show in series[offset:offset+4]))
+    return sorted(groups.values(), key=lambda row: row["title"].casefold())
+
+
+async def library_source(hass, entry):
+    source = {"app": entry.domain, "server": entry.title, "server_id": entry.entry_id, "section": "library"}
+    cache = hass.data.setdefault("radarr_sonarr_activity_library_cache", {})
+    stamp, task = cache.get(entry.entry_id, (0, None))
+    if task is None or (task.done() and monotonic() - stamp > 120):
+        task = hass.async_create_task(library_snapshot(hass, entry))
+        cache[entry.entry_id] = (monotonic(), task)
+    try:
+        return {**source, "rows": await asyncio.shield(task)}
+    except (TimeoutError, ClientError, KeyError, TypeError, ValueError):
+        cache.pop(entry.entry_id, None)
+        return {**source, "error": "Could not read the library. Check the integration connection."}
