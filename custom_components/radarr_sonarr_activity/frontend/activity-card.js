@@ -76,6 +76,7 @@ function drawTitle(parent, items, key, expanded, focusedKey) {
     if (row.messages?.length || ["error","warning"].includes(row.severity))
       add(event,"small",row.messages?.join(" · ") || label(row.severity)).className = "warning";
   }
+  return box;
 }
 
 class MediaActivityCard extends HTMLElement {
@@ -130,7 +131,66 @@ class MediaActivityCard extends HTMLElement {
       else this.render();
     }
   }
+  searchButton(parent, server, movie) {
+    if (!Number.isInteger(movie.media_id)) return;
+    const button = add(parent,"button","Interactive search");
+    button.className = "search-releases";
+    button.type = "button";
+    button.onclick = () => this.searchReleases(server, movie);
+  }
+
+  async searchReleases(server, movie) {
+    if (this.shadowRoot.querySelector("dialog[open]")) return;
+    const dialog = add(this.shadowRoot,"dialog");
+    dialog.setAttribute("aria-label", "Interactive search · " + movie.title);
+    const head = add(dialog,"header");
+    add(head,"strong","Interactive search · " + movie.title);
+    const close = add(head,"button","Close");
+    close.onclick = () => dialog.close();
+    dialog.addEventListener("close", () => { dialog.remove(); this.render(); }, {once:true});
+    const message = add(dialog,"p","Searching Radarr indexers…");
+    message.setAttribute("role","status");
+    dialog.showModal();
+    try {
+      const releases = await this._hass.callWS({type:"radarr_sonarr_activity/movie_releases",
+        server_id:server, movie_id:movie.media_id});
+      if (!dialog.open || !dialog.isConnected) return;
+      if (!releases.length) { message.textContent = "No releases found."; return; }
+      const filter = add(dialog,"input");
+      filter.type = "search"; filter.placeholder = "Filter by title, language, quality or indexer";
+      filter.setAttribute("aria-label",filter.placeholder);
+      const table = add(dialog,"table");
+      const heading = add(add(table,"thead"),"tr");
+      for (const column of ["Release","Indexer","Age","Size","Seeds / leeches","Language","Quality","Status"])
+        add(heading,"th",column);
+      const body = add(table,"tbody");
+      const update = () => {
+        body.replaceChildren();
+        const query = filter.value.trim().toLowerCase();
+        let count = 0;
+        for (const r of releases) {
+          const langs = r.languages.join(", ");
+          if (![r.title, r.indexer, langs, r.quality].join(" ").toLowerCase().includes(query)) continue;
+          count++;
+          const row = add(body,"tr");
+          add(row,"td",r.title || "Unknown release");
+          for (const value of [r.indexer, Number.isFinite(r.ageHours) ? Math.floor(r.ageHours) + "h" : null,
+            Number.isFinite(r.size) ? (r.size / 1024**3).toFixed(2) + " GiB" : null,
+            r.seeders != null || r.leechers != null ? (r.seeders ?? "—") + " / " + (r.leechers ?? "—") : null,
+            langs, r.quality, r.rejections.join(" · ") || (r.rejected ? "Rejected" : "No rejection reported")])
+            add(row,"td",value || "—");
+        }
+        message.textContent = count + " of " + releases.length + " releases";
+      };
+      filter.oninput = update;
+      update();
+    } catch (error) {
+      message.textContent = error.message || "Could not load releases.";
+    }
+  }
+
   render() {
+    if (this.shadowRoot.querySelector("dialog[open]")) return;
     const expanded = new Set(Array.from(this.shadowRoot.querySelectorAll("details[open]"), box => box.dataset.key));
     const focusedKey = this.shadowRoot.activeElement?.closest("details")?.dataset.key;
     this.shadowRoot.innerHTML = `<style>
@@ -153,6 +213,11 @@ class MediaActivityCard extends HTMLElement {
       .filters [aria-pressed=true]{border-color:var(--primary-color);font-weight:bold}
       .library-title{padding:7px;margin-bottom:7px;background:var(--secondary-background-color);border-radius:8px}
       .library-title .heading::after{display:none}.library-title details{margin:0}.library-title summary{cursor:pointer}
+      dialog{width:min(95vw,960px);box-sizing:border-box;max-height:85vh;overflow:auto;padding:16px;border:1px solid var(--divider-color);border-radius:12px;background:var(--card-background-color,#fff);color:var(--primary-text-color)}
+      dialog::backdrop{background:#0009}dialog header{display:flex;justify-content:space-between;align-items:center;gap:12px}
+      dialog input{padding:8px;width:100%;margin-bottom:8px}dialog table{border-collapse:collapse;font-size:13px;width:100%}
+      dialog td,dialog th{text-align:left;padding:7px;border-bottom:1px solid var(--divider-color)}dialog td:first-child{min-width:170px;overflow-wrap:anywhere}
+      .search-releases,dialog button{padding:6px 10px;margin-top:5px;border:1px solid var(--divider-color);border-radius:8px;background:var(--secondary-background-color);color:var(--primary-text-color);cursor:pointer}
       .warning{color:var(--warning-color)}progress{width:100%;height:6px;accent-color:var(--primary-color)}
     </style><ha-card></ha-card>`;
     const card = this.shadowRoot.querySelector("ha-card");
@@ -225,6 +290,7 @@ class MediaActivityCard extends HTMLElement {
                 img.onerror = () => img.remove(); img.src = row.poster;
               }
               add(heading,"strong",row.title);
+              if (app === "radarr") this.searchButton(box,serverId,row);
               if (row.episodes.length) {
                 const episodes = add(box,"details");
                 episodes.dataset.key = JSON.stringify([app,serverId,row.media_id,this.filter]);
@@ -247,7 +313,8 @@ class MediaActivityCard extends HTMLElement {
           }
         }
         for (const [titleId, items] of visibleTitles([...titles])) {
-          drawTitle(column, items, JSON.stringify([app, serverId, titleId]), expanded, focusedKey);
+          const box = drawTitle(column, items, JSON.stringify([app, serverId, titleId]), expanded, focusedKey);
+          if (app === "radarr") this.searchButton(box,serverId,items[0]);
         }
       }
       if (shownTitles < totalTitles) add(column,"small",`Showing ${shownTitles} of ${totalTitles} titles`);

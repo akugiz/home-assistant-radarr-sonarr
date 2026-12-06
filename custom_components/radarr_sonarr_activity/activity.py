@@ -176,3 +176,29 @@ async def library_source(hass, entry):
     except (TimeoutError, ClientError, KeyError, TypeError, ValueError):
         cache.pop(entry.entry_id, None)
         return {**source, "error": "Could not read the library. Check the integration connection."}
+
+async def movie_releases(hass, entry, movie_id):
+    """Search the selected Radarr instance and return display fields only."""
+    base = entry.data[CONF_URL].rstrip("/")
+    if not base.endswith("/api/v3"):
+        base += "/api/v3"
+    session = async_get_clientsession(hass, entry.data.get(CONF_VERIFY_SSL, True))
+    async with asyncio.timeout(90):
+        async with session.get(
+            f"{base}/release", params={"movieId": movie_id},
+            headers={"X-Api-Key": entry.data[CONF_API_KEY]}, allow_redirects=False,
+        ) as response:
+            if response.status != 200:
+                raise ValueError(f"Radarr returned HTTP {response.status}")
+            releases = await response.json()
+    if not isinstance(releases, list):
+        raise ValueError("Invalid Radarr response")
+    result = []
+    for row in releases:
+        record = {key: row.get(key) for key in
+                  ("title", "indexer", "protocol", "size", "ageHours", "seeders", "leechers", "rejected")}
+        record["quality"] = ((row.get("quality") or {}).get("quality") or {}).get("name")
+        record["languages"] = [language["name"] for language in row.get("languages") or [] if language.get("name")]
+        record["rejections"] = row.get("rejections") or []
+        result.append(record)
+    return result
