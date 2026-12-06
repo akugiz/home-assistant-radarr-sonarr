@@ -17,6 +17,8 @@ The status buttons below the heading switch between activity and the connected l
 
 The card fetches activity when opened and every 30 seconds. Each server shows up to 15 queue items and its 15 latest history events. Queue details include available progress, ETA and import messages. History shows grabs, imports and failures, with timestamps.
 
+Expand a Radarr movie in Activity, or find it in a status tab, and select **Interactive search**. Compare releases and filter by language, quality, indexer or title. Searches run on demand with the configured Radarr instance. This view is read-only.
+
 ## Manual dashboard YAML
 
 ```yaml
@@ -28,4 +30,4 @@ queue: true
 history: true
 ```
 
-The integration registers the JavaScript module automatically for dashboards with storage-managed resources. For YAML-managed resources, add `/radarr_sonarr_activity/activity-card.js?v=1.4.0` as a module. If you tried the activity card from the Seerr development branch, change its dashboard type to the one above and select viewers in this integration.
+The integration registers the JavaScript module automatically for dashboards with storage-managed resources. For YAML-managed resources, add `/radarr_sonarr_activity/activity-card.js?v=1.5.0` as a module. If you tried the activity card from the Seerr development branch, change its dashboard type to the one above and select viewers in this integration.

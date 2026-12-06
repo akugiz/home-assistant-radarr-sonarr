@@ -3,13 +3,14 @@
 import logging
 from pathlib import Path
 
+from aiohttp import ClientError
 import voluptuous as vol
 from homeassistant.components import websocket_api
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.components.lovelace.const import LOVELACE_DATA
 from homeassistant.core import HomeAssistant
 
-from .activity import read_activity
+from .activity import movie_releases, read_activity
 from .const import CARD_RESOURCE_URL, CARD_URL_PATH, DOMAIN, VIEWERS
 
 _LOGGER = logging.getLogger(__name__)
@@ -45,6 +46,15 @@ async def _async_register_card_resource(hass: HomeAssistant) -> None:
     )
 
 
+def allowed_viewer(hass, connection, msg):
+    viewers = hass.data.get(DOMAIN)
+    user = connection.user
+    if viewers is None or not user.is_active or not (user.is_admin or user.id in viewers):
+        connection.send_error(msg["id"], "unauthorized", "Ask an administrator to add you to Allowed viewers.")
+        return False
+    return True
+
+
 @websocket_api.websocket_command(
     {
         vol.Required("type"): "radarr_sonarr_activity/activity",
@@ -55,18 +65,38 @@ async def _async_register_card_resource(hass: HomeAssistant) -> None:
 @websocket_api.async_response
 async def websocket_activity(hass, connection, msg) -> None:
     """Read media activity for administrators and allowed household members."""
-    viewers = hass.data.get(DOMAIN)
-    user = connection.user
-    if viewers is None or not user.is_active or not (user.is_admin or user.id in viewers):
-        connection.send_error(msg["id"], "unauthorized", "Ask an administrator to add you to Allowed viewers.")
+    if not allowed_viewer(hass, connection, msg):
         return
     connection.send_result(msg["id"], await read_activity(hass, msg["apps"], msg["sections"]))
+
+
+@websocket_api.websocket_command({
+    vol.Required("type"): "radarr_sonarr_activity/movie_releases",
+    vol.Required("server_id"): str,
+    vol.Required("movie_id"): vol.All(int, vol.Range(min=1)),
+})
+@websocket_api.async_response
+async def websocket_movie_releases(hass, connection, msg):
+    if not allowed_viewer(hass, connection, msg):
+        return
+    entry = next((e for e in hass.config_entries.async_loaded_entries("radarr")
+                  if e.entry_id == msg["server_id"]), None)
+    if entry is None:
+        connection.send_error(msg["id"], "unknown_server", "Radarr is no longer connected.")
+        return
+    try:
+        results = await movie_releases(hass, entry, msg["movie_id"])
+    except (TimeoutError, ClientError, ValueError):
+        connection.send_error(msg["id"], "search_failed", "Search failed. Check Radarr and its indexers.")
+        return
+    connection.send_result(msg["id"], results)
 
 
 async def async_setup(hass, config):
     await hass.http.async_register_static_paths([
         StaticPathConfig("/radarr_sonarr_activity", str(Path(__file__).parent / "frontend"), True)
     ])
+    websocket_api.async_register_command(hass, websocket_movie_releases)
     websocket_api.async_register_command(hass, websocket_activity)
     return True
 
