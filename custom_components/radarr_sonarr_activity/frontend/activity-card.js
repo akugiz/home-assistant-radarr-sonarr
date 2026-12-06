@@ -131,15 +131,15 @@ class MediaActivityCard extends HTMLElement {
       else this.render();
     }
   }
-  searchButton(parent, server, movie) {
+  searchButton(parent, server, movie, app) {
     if (!Number.isInteger(movie.media_id)) return;
     const button = add(parent,"button","Interactive search");
     button.className = "search-releases";
     button.type = "button";
-    button.onclick = () => this.searchReleases(server, movie);
+    button.onclick = () => this.searchReleases(server, movie, app);
   }
 
-  async searchReleases(server, movie) {
+  async searchReleases(server, movie, app = "radarr") {
     if (this.shadowRoot.querySelector("dialog[open]")) return;
     const dialog = add(this.shadowRoot,"dialog");
     dialog.setAttribute("aria-label", "Interactive search · " + movie.title);
@@ -148,12 +148,40 @@ class MediaActivityCard extends HTMLElement {
     const close = add(head,"button","Close");
     close.onclick = () => dialog.close();
     dialog.addEventListener("close", () => { dialog.remove(); this.render(); }, {once:true});
-    const message = add(dialog,"p","Searching Radarr indexers…");
+    const service = app === "sonarr" ? "Sonarr" : "Radarr";
+    const message = add(dialog,"p",app === "sonarr" ? "Loading episodes…" : "Searching Radarr indexers…");
     message.setAttribute("role","status");
     dialog.showModal();
     try {
-      const releases = await this._hass.callWS({type:"radarr_sonarr_activity/movie_releases",
-        server_id:server, movie_id:movie.media_id});
+      let request = {type:"radarr_sonarr_activity/movie_releases", server_id:server, movie_id:movie.media_id};
+      if (app === "sonarr") {
+        request = {type:"radarr_sonarr_activity/sonarr_search", server_id:server, series_id:movie.media_id};
+        const episodes = await this._hass.callWS(request);
+        if (!dialog.open || !dialog.isConnected) return;
+        if (!episodes.length) { message.textContent = "Sonarr has no episodes for this series."; return; }
+        message.textContent = "Choose an episode";
+        const picker = add(dialog,"div");
+        const select = add(picker,"select");
+        select.setAttribute("aria-label","Episode");
+        for (const ep of episodes) {
+          const code = "S" + String(ep.seasonNumber).padStart(2,"0") + "E" + String(ep.episodeNumber).padStart(2,"0");
+          const option = add(select,"option",code + " · " + (ep.title || "Untitled"));
+          option.value = ep.id;
+          if (movie.episode === code || movie.episodes?.[0] === code) option.selected = true;
+        }
+        const search = add(picker,"button","Search releases");
+        search.type = "button";
+        const chosen = await new Promise(resolve => {
+          search.onclick = () => resolve(select.selectedOptions[0]);
+          dialog.addEventListener("close", () => resolve(null), {once:true});
+        });
+        if (!chosen || !dialog.open) return;
+        request.episode_id = Number(chosen.value);
+        head.querySelector("strong").textContent += " · " + chosen.textContent;
+        picker.remove();
+        message.textContent = "Searching Sonarr indexers…";
+      }
+      const releases = await this._hass.callWS(request);
       if (!dialog.open || !dialog.isConnected) return;
       if (!releases.length) { message.textContent = "No releases found."; return; }
       const indexerName = release => release.indexer || "Unknown indexer";
@@ -224,7 +252,7 @@ class MediaActivityCard extends HTMLElement {
         for (const r of matches) {
           const langs = r.languages.join(", ");
           const row = add(body,"tr");
-          add(row,"td",r.title || "Unknown release");
+          add(row,"td",(r.fullSeason ? "Season pack · " : "") + (r.title || "Unknown release"));
           for (const value of [r.indexer, Number.isFinite(r.ageHours) ? Math.floor(r.ageHours) + "h" : null,
             Number.isFinite(r.size) ? (r.size / 1024**3).toFixed(2) + " GiB" : null,
             r.seeders != null || r.leechers != null ? (r.seeders ?? "—") + " / " + (r.leechers ?? "—") : null,
@@ -235,22 +263,22 @@ class MediaActivityCard extends HTMLElement {
             const button = add(cell,"button",r.grabStatus || "Download");
             button.type = "button";
             button.disabled = !r.grab_token || Boolean(r.grabStatus);
-            if (!r.grab_token) button.title = "Unavailable for this movie";
+            if (!r.grab_token) button.title = "Unavailable for this title";
             if (r.grabError) add(cell,"small",r.grabError);
             button.onclick = async () => {
               if (r.grabStatus) return;
               if ((r.rejected || r.rejections.length) &&
-                  !window.confirm("Radarr flagged this release:\n" + r.rejections.join("\n") +
+                  !window.confirm(service + " flagged this release:\n" + r.rejections.join("\n") +
                     "\n\nDownload " + r.title + " anyway?")) return;
               r.grabStatus = "Sending…";
               update();
               try {
                 await this._hass.callWS({type:"radarr_sonarr_activity/grab_release",
-                  server_id:server, token:r.grab_token});
-                r.grabStatus = "Sent to Radarr";
+                  server_id:server, app, token:r.grab_token});
+                r.grabStatus = "Sent to " + service;
               } catch (error) {
                 r.grabStatus = "Check status";
-                r.grabError = error.message || "Check Radarr’s queue and search again.";
+                r.grabError = error.message || "Check the server queue and search again.";
               }
               if (dialog.isConnected) update();
             };
@@ -366,7 +394,7 @@ class MediaActivityCard extends HTMLElement {
                 img.onerror = () => img.remove(); img.src = row.poster;
               }
               add(heading,"strong",row.title);
-              if (app === "radarr") this.searchButton(box,serverId,row);
+              this.searchButton(box,serverId,row,app);
               if (row.episodes.length) {
                 const episodes = add(box,"details");
                 episodes.dataset.key = JSON.stringify([app,serverId,row.media_id,this.filter]);
@@ -390,7 +418,7 @@ class MediaActivityCard extends HTMLElement {
         }
         for (const [titleId, items] of visibleTitles([...titles])) {
           const box = drawTitle(column, items, JSON.stringify([app, serverId, titleId]), expanded, focusedKey);
-          if (app === "radarr") this.searchButton(box,serverId,items[0]);
+          this.searchButton(box,serverId,items[0],app);
         }
       }
       if (shownTitles < totalTitles) add(column,"small",`Showing ${shownTitles} of ${totalTitles} titles`);

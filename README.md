@@ -19,6 +19,8 @@ The card fetches activity when opened and every 30 seconds. Each server shows up
 
 Expand a Radarr movie in Activity, or find it in a status tab, and select **Interactive search**. Select one or more indexers below the release count, or choose **All indexers** to reset. Combine this with the text filter. Click **Size**, **Age**, or **Seeders / leeches** to sort highest first and click again to reverse. Age sorts by hours and peers sort by seeder count. Searches run on demand with the configured Radarr instance. Home Assistant administrators can click **Download** to send the selected release to Radarr’s configured download client. Flagged releases show a confirmation. Allowed viewers retain read-only access.
 
+For a Sonarr series, select **Interactive search**, choose the episode and press **Search releases**. The same indexer filters, numeric sorts and administrator Download button apply. Season packs are labelled and can contain additional episodes.
+
 ## Manual dashboard YAML
 
 ```yaml
@@ -30,4 +32,4 @@ queue: true
 history: true
 ```
 
-The integration registers the JavaScript module automatically for dashboards with storage-managed resources. For YAML-managed resources, add `/radarr_sonarr_activity/activity-card.js?v=1.7.0` as a module. If you tried the activity card from the Seerr development branch, change its dashboard type to the one above and select viewers in this integration.
+The integration registers the JavaScript module automatically for dashboards with storage-managed resources. For YAML-managed resources, add `/radarr_sonarr_activity/activity-card.js?v=1.8.0` as a module. If you tried the activity card from the Seerr development branch, change its dashboard type to the one above and select viewers in this integration.

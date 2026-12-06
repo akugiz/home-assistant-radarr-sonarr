@@ -10,7 +10,7 @@ from homeassistant.components.http import StaticPathConfig
 from homeassistant.components.lovelace.const import LOVELACE_DATA
 from homeassistant.core import HomeAssistant
 
-from .activity import GRABS, grab_release, movie_releases, read_activity
+from .activity import GRABS, grab_release, read_activity, search_releases, series_episodes
 from .const import CARD_RESOURCE_URL, CARD_URL_PATH, DOMAIN, VIEWERS
 
 _LOGGER = logging.getLogger(__name__)
@@ -85,7 +85,7 @@ async def websocket_movie_releases(hass, connection, msg):
         connection.send_error(msg["id"], "unknown_server", "Radarr is no longer connected.")
         return
     try:
-        results = await movie_releases(hass, entry, msg["movie_id"],
+        results = await search_releases(hass, entry, msg["movie_id"],
                                        connection.user.id if connection.user.is_admin else None)
     except (TimeoutError, ClientError, ValueError):
         connection.send_error(msg["id"], "search_failed", "Search failed. Check Radarr and its indexers.")
@@ -94,8 +94,41 @@ async def websocket_movie_releases(hass, connection, msg):
 
 
 @websocket_api.websocket_command({
+    vol.Required("type"): "radarr_sonarr_activity/sonarr_search",
+    vol.Required("server_id"): str,
+    vol.Required("series_id"): vol.All(int, vol.Range(min=1)),
+    vol.Optional("episode_id"): vol.All(int, vol.Range(min=1)),
+})
+@websocket_api.async_response
+async def websocket_sonarr_search(hass, connection, msg):
+    if not allowed_viewer(hass, connection, msg):
+        return
+    entry = next((e for e in hass.config_entries.async_loaded_entries("sonarr")
+                  if e.entry_id == msg["server_id"]), None)
+    if entry is None:
+        connection.send_error(msg["id"], "unknown_server", "Sonarr is no longer connected.")
+        return
+    try:
+        episodes = await series_episodes(hass, entry, msg["series_id"])
+        if "episode_id" not in msg:
+            connection.send_result(msg["id"], episodes)
+            return
+        if not any(ep["id"] == msg["episode_id"] for ep in episodes):
+            connection.send_error(msg["id"], "unknown_episode", "Episode is no longer in this series.")
+            return
+        results = await search_releases(hass, entry, msg["episode_id"],
+                                        connection.user.id if connection.user.is_admin else None,
+                                        series_id=msg["series_id"])
+    except (TimeoutError, ClientError, ValueError):
+        connection.send_error(msg["id"], "search_failed", "Search failed. Check Sonarr and its indexers.")
+        return
+    connection.send_result(msg["id"], results)
+
+
+@websocket_api.websocket_command({
     vol.Required("type"): "radarr_sonarr_activity/grab_release",
     vol.Required("server_id"): str,
+    vol.Optional("app", default="radarr"): vol.In(["radarr", "sonarr"]),
     vol.Required("token"): str,
 })
 @websocket_api.require_admin
@@ -103,10 +136,10 @@ async def websocket_movie_releases(hass, connection, msg):
 async def websocket_grab_release(hass, connection, msg):
     if not allowed_viewer(hass, connection, msg):
         return
-    entry = next((e for e in hass.config_entries.async_loaded_entries("radarr")
+    entry = next((e for e in hass.config_entries.async_loaded_entries(msg["app"])
                   if e.entry_id == msg["server_id"]), None)
     if entry is None:
-        connection.send_error(msg["id"], "unknown_server", "Radarr is no longer connected.")
+        connection.send_error(msg["id"], "unknown_server", "The selected server is no longer connected.")
         return
     try:
         await grab_release(hass, entry, msg["token"], connection.user.id)
@@ -114,7 +147,7 @@ async def websocket_grab_release(hass, connection, msg):
         connection.send_error(msg["id"], "grab_failed", str(err))
         return
     except (TimeoutError, ClientError):
-        connection.send_error(msg["id"], "grab_unknown", "Check Radarr’s queue before trying again.")
+        connection.send_error(msg["id"], "grab_unknown", "Check the server queue before trying again.")
         return
     connection.send_result(msg["id"])
 
@@ -123,6 +156,7 @@ async def async_setup(hass, config):
     await hass.http.async_register_static_paths([
         StaticPathConfig("/radarr_sonarr_activity", str(Path(__file__).parent / "frontend"), True)
     ])
+    websocket_api.async_register_command(hass, websocket_sonarr_search)
     websocket_api.async_register_command(hass, websocket_grab_release)
     websocket_api.async_register_command(hass, websocket_movie_releases)
     websocket_api.async_register_command(hass, websocket_activity)
