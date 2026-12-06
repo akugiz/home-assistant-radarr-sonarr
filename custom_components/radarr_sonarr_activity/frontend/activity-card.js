@@ -156,24 +156,73 @@ class MediaActivityCard extends HTMLElement {
         server_id:server, movie_id:movie.media_id});
       if (!dialog.open || !dialog.isConnected) return;
       if (!releases.length) { message.textContent = "No releases found."; return; }
+      const indexerName = release => release.indexer || "Unknown indexer";
+      const names = [...new Set(releases.map(indexerName))].sort((a,b) => a.localeCompare(b));
+      const selected = new Set();
+      const indexers = add(dialog,"div");
+      indexers.className = "filters";
+      indexers.setAttribute("role","group");
+      indexers.setAttribute("aria-label","Filter by indexer");
+      const indexerButtons = new Map();
+      for (const name of [null, ...names]) {
+        const button = add(indexers,"button",name ?? "All indexers");
+        button.type = "button";
+        indexerButtons.set(name,button);
+        button.onclick = () => {
+          if (name === null) selected.clear();
+          else if (selected.has(name)) selected.delete(name);
+          else selected.add(name);
+          update();
+        };
+      }
       const filter = add(dialog,"input");
       filter.type = "search"; filter.placeholder = "Filter by title, language, quality or indexer";
       filter.setAttribute("aria-label",filter.placeholder);
       const table = add(dialog,"table");
       const heading = add(add(table,"thead"),"tr");
-      for (const column of ["Release","Indexer","Age","Size","Seeds / leeches","Language","Quality","Status"])
-        add(heading,"th",column);
+      const sortKeys = {Age:"ageHours", Size:"size", "Seeders / leeches":"seeders"};
+      let sortKey = null;
+      let descending = true;
+      const sortHeaders = [];
+      for (const column of ["Release","Indexer","Age","Size","Seeders / leeches","Language","Quality","Status"]) {
+        const key = sortKeys[column];
+        const cell = add(heading,"th",key ? "" : column);
+        if (!key) continue;
+        const button = add(cell,"button",column);
+        button.type = "button";
+        sortHeaders.push({key, column, cell, button});
+        button.onclick = () => {
+          descending = sortKey === key ? !descending : true;
+          sortKey = key;
+          update();
+        };
+      }
       const canGrab = this._hass.user?.is_admin;
       if (canGrab) add(heading,"th","Download");
       const body = add(table,"tbody");
       const update = () => {
         body.replaceChildren();
         const query = filter.value.trim().toLowerCase();
-        let count = 0;
-        for (const r of releases) {
+        for (const [name, button] of indexerButtons) {
+          button.setAttribute("aria-pressed", String(name === null ? !selected.size : selected.has(name)));
+        }
+        for (const {key, column, cell, button} of sortHeaders) {
+          const active = sortKey === key;
+          cell.setAttribute("aria-sort",active ? (descending ? "descending" : "ascending") : "none");
+          button.textContent = column + (active ? (descending ? " ↓" : " ↑") : " ↕");
+        }
+        const matches = releases.filter(r =>
+          (!selected.size || selected.has(indexerName(r))) &&
+          [r.title, r.indexer, r.languages.join(", "), r.quality].join(" ").toLowerCase().includes(query)
+        );
+        if (sortKey) matches.sort((a,b) => {
+          const x = a[sortKey], y = b[sortKey];
+          const hasX = Number.isFinite(x) && x >= 0, hasY = Number.isFinite(y) && y >= 0;
+          if (!hasX || !hasY) return Number(hasY) - Number(hasX);
+          return descending ? y - x : x - y;
+        });
+        for (const r of matches) {
           const langs = r.languages.join(", ");
-          if (![r.title, r.indexer, langs, r.quality].join(" ").toLowerCase().includes(query)) continue;
-          count++;
           const row = add(body,"tr");
           add(row,"td",r.title || "Unknown release");
           for (const value of [r.indexer, Number.isFinite(r.ageHours) ? Math.floor(r.ageHours) + "h" : null,
@@ -207,7 +256,7 @@ class MediaActivityCard extends HTMLElement {
             };
           }
         }
-        message.textContent = count + " of " + releases.length + " releases";
+        message.textContent = matches.length + " of " + releases.length + " releases";
       };
       filter.oninput = update;
       update();
