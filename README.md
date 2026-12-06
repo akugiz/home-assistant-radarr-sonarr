@@ -11,6 +11,8 @@ A standalone, read-only dashboard card for movie and TV download queues, import 
 
 Radarr movies and Sonarr series appear in separate columns, stacked on narrow cards. Each title starts collapsed with its cover and a labelled status line. Select the title to expand or collapse its events. Expanded titles stay open across normal refreshes. TV event lines include the episode number when available. Colours reflect the queue, file and availability information returned for the displayed activity. Posters use public HTTPS artwork when available.
 
+The status buttons below the heading switch between activity and the connected libraries. Downloaded and missing titles have separate monitored and unmonitored filters. Queued titles take precedence. Unreleased uses Radarr availability and future Sonarr air dates. Matching TV episodes are grouped by show. Library snapshots are fetched on demand and reused for two minutes.
+
 The card fetches activity when opened and every 30 seconds. Each server shows up to 15 queue items and its 15 latest history events. Queue details include available progress, ETA and import messages. History shows grabs, imports and failures, with timestamps.
 
 ## Manual dashboard YAML
@@ -24,4 +26,4 @@ queue: true
 history: true
 ```
 
-The integration registers the JavaScript module automatically for dashboards with storage-managed resources. For YAML-managed resources, add `/radarr_sonarr_activity/activity-card.js?v=1.2.0` as a module. If you tried the activity card from the Seerr development branch, change its dashboard type to the one above and select viewers in this integration.
+The integration registers the JavaScript module automatically for dashboards with storage-managed resources. For YAML-managed resources, add `/radarr_sonarr_activity/activity-card.js?v=1.3.0` as a module. If you tried the activity card from the Seerr development branch, change its dashboard type to the one above and select viewers in this integration.

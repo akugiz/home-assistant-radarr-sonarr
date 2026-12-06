@@ -1,4 +1,9 @@
 const fields = {radarr:"Show Radarr movies", sonarr:"Show Sonarr TV shows", queue:"Show queue", history:"Show recent history"};
+const filters = {
+  activity:"Activity", missing:"Missing (monitored)", optional:"Missing (unmonitored)",
+  unreleased:"Unreleased", queued:"Queued", downloaded:"Downloaded (monitored)",
+  unmonitored:"Downloaded (unmonitored)",
+};
 const events = {
   grabbed:"Sent to download client", downloadFolderImported:"Imported", movieFolderImported:"Imported",
   seriesFolderImported:"Imported", importBlocked:"Import blocked", importPending:"Waiting to import",
@@ -75,6 +80,7 @@ function drawTitle(parent, items, key, expanded, focusedKey) {
 class MediaActivityCard extends HTMLElement {
   constructor() {
     super();
+    this.filter = "activity";
     this.attachShadow({mode:"open"});
   }
   static getStubConfig() { return {title:"Media activity", radarr:true, sonarr:true, queue:true, history:true}; }
@@ -102,7 +108,7 @@ class MediaActivityCard extends HTMLElement {
   async refresh() {
     if (this.busy || !this.isConnected) return;
     const apps = ["radarr","sonarr"].filter(k => this.config[k]);
-    const sections = ["queue","history"].filter(k => this.config[k]);
+    const sections = this.filter === "activity" ? ["queue","history"].filter(k => this.config[k]) : ["library"];
     if (!apps.length || !sections.length) {
       this.error = "Select a service and a section in the card editor.";
       this.render();
@@ -139,10 +145,37 @@ class MediaActivityCard extends HTMLElement {
       .missing,.attention{border-color:#e75050}.optional{border-color:#ffa600}.unreleased{border-color:#619be4}
       .event{padding:5px 0 2px;font-size:13px}.event+.event{border-top:1px solid var(--divider-color)}
       small,p{display:block;color:var(--secondary-text-color);line-height:1.45}p{margin:5px 0}
+      .filters{display:flex;flex-wrap:wrap;gap:5px;margin-bottom:12px}
+      .filters button{font:inherit;font-size:12px;color:var(--primary-text-color);background:var(--secondary-background-color);border:1px solid var(--divider-color);padding:5px 8px;border-radius:12px;cursor:pointer}
+      .filters [aria-pressed=true]{border-color:var(--primary-color);font-weight:bold}
+      .library-title{padding:7px;margin-bottom:7px;background:var(--secondary-background-color);border-radius:8px}
+      .library-title .heading::after{display:none}.library-title details{margin:0}.library-title summary{cursor:pointer}
       .warning{color:var(--warning-color)}progress{width:100%;height:6px;accent-color:var(--primary-color)}
     </style><ha-card></ha-card>`;
     const card = this.shadowRoot.querySelector("ha-card");
     add(card,"h2",this.config.title);
+    const controls = add(card,"div");
+    controls.className = "filters";
+    controls.setAttribute("role","group");
+    controls.setAttribute("aria-label","Filter by status");
+    for (const [key, name] of Object.entries(filters)) {
+      const button = add(controls,"button",name);
+      button.type = "button";
+      button.setAttribute("aria-pressed",String(key === this.filter));
+      button.onclick = () => {
+        if (key === this.filter) return;
+        const changeSource = (key === "activity") !== (this.filter === "activity");
+        this.filter = key;
+        if (changeSource) {
+          this.version++;
+          this.data = null;
+          this.error = "";
+        }
+        this.render();
+        this.shadowRoot.querySelector('.filters [aria-pressed="true"]')?.focus({preventScroll:true});
+        if (changeSource) this.refresh();
+      };
+    }
     if (this.error || !this.data) {
       add(card,"p",this.error || "Loading activity…");
       return;
@@ -163,6 +196,32 @@ class MediaActivityCard extends HTMLElement {
         if (servers.size > 1) add(column,"h4",sources[0].server);
         const titles = new Map();
         for (const source of sources) {
+          if (source.section === "library") {
+            if (source.error) { add(column,"p",source.error); continue; }
+            const matches = source.rows.filter(row => row.category === this.filter);
+            if (!matches.length) add(column,"small","No matching titles.");
+            for (const row of matches) {
+              const box = add(column,"div");
+              box.className = "library-title";
+              const heading = add(box,"div");
+              heading.className = "heading " + row.category;
+              if (row.poster) {
+                const img = add(heading,"img");
+                img.alt = ""; img.loading = "lazy"; img.referrerPolicy = "no-referrer";
+                img.onerror = () => img.remove(); img.src = row.poster;
+              }
+              add(heading,"strong",row.title);
+              if (row.episodes.length) {
+                const episodes = add(box,"details");
+                episodes.dataset.key = JSON.stringify([app,serverId,row.media_id,this.filter]);
+                episodes.open = expanded.has(episodes.dataset.key);
+                const summary = add(episodes,"summary",row.episodes.length + (row.episodes.length === 1 ? " episode" : " episodes"));
+                if (episodes.dataset.key === focusedKey) summary.focus({preventScroll:true});
+                add(episodes,"small",row.episodes.join(" · "));
+              }
+            }
+            continue;
+          }
           const section = source.section === "queue" ? "Queue" : "Recent history";
           if (source.error) { add(column,"p",section + ": " + source.error); continue; }
           if (!source.rows.length) add(column,"small",section + " is empty.");
