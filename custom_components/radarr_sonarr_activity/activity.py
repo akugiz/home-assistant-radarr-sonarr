@@ -1,6 +1,7 @@
 """Read queue and history from Home Assistant's configured Radarr/Sonarr servers."""
 
 import asyncio
+import secrets
 from datetime import datetime, timezone
 from time import monotonic
 from urllib.parse import urlsplit
@@ -177,7 +178,10 @@ async def library_source(hass, entry):
         cache.pop(entry.entry_id, None)
         return {**source, "error": "Could not read the library. Check the integration connection."}
 
-async def movie_releases(hass, entry, movie_id):
+GRABS = "radarr_sonarr_activity_grabs"
+
+
+async def movie_releases(hass, entry, movie_id, admin_id=None):
     """Search the selected Radarr instance and return display fields only."""
     base = entry.data[CONF_URL].rstrip("/")
     if not base.endswith("/api/v3"):
@@ -194,11 +198,43 @@ async def movie_releases(hass, entry, movie_id):
     if not isinstance(releases, list):
         raise ValueError("Invalid Radarr response")
     result = []
+    if admin_id:
+        cache = hass.data.setdefault(GRABS, {})
+        now = monotonic()
+        for token in [key for key, value in cache.items() if value[0] <= now]:
+            del cache[token]
     for row in releases:
         record = {key: row.get(key) for key in
                   ("title", "indexer", "protocol", "size", "ageHours", "seeders", "leechers", "rejected")}
         record["quality"] = ((row.get("quality") or {}).get("quality") or {}).get("name")
         record["languages"] = [language["name"] for language in row.get("languages") or [] if language.get("name")]
         record["rejections"] = row.get("rejections") or []
+        if (admin_id and row.get("guid") and row.get("indexerId")
+                and row.get("mappedMovieId") in (None, 0, movie_id)):
+            token = secrets.token_urlsafe(24)
+            payload = {"guid": row["guid"], "indexerId": row["indexerId"], "movieId": movie_id}
+            cache[token] = (now + 600, admin_id, entry.entry_id, payload)
+            record["grab_token"] = token
         result.append(record)
     return result
+
+async def grab_release(hass, entry, token, admin_id):
+    """Submit one selected search result to Radarr's configured download client."""
+    cache = hass.data.get(GRABS, {})
+    selection = cache.get(token)
+    if not selection or selection[0] <= monotonic() or selection[1:3] != (admin_id, entry.entry_id):
+        raise ValueError("Selection expired or unavailable. Search again.")
+    payload = cache.pop(token)[3]
+    base = entry.data[CONF_URL].rstrip("/")
+    if not base.endswith("/api/v3"):
+        base += "/api/v3"
+    session = async_get_clientsession(hass, entry.data.get(CONF_VERIFY_SSL, True))
+    async with asyncio.timeout(60):
+        async with session.post(
+            f"{base}/release", json=payload, headers={"X-Api-Key": entry.data[CONF_API_KEY]},
+            allow_redirects=False,
+        ) as response:
+            if response.status == 404:
+                raise ValueError("Radarr’s search result expired. Search again.")
+            if not 200 <= response.status < 300:
+                raise ValueError(f"Radarr declined the download (HTTP {response.status}). Check its Activity and logs.")

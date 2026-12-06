@@ -163,6 +163,8 @@ class MediaActivityCard extends HTMLElement {
       const heading = add(add(table,"thead"),"tr");
       for (const column of ["Release","Indexer","Age","Size","Seeds / leeches","Language","Quality","Status"])
         add(heading,"th",column);
+      const canGrab = this._hass.user?.is_admin;
+      if (canGrab) add(heading,"th","Download");
       const body = add(table,"tbody");
       const update = () => {
         body.replaceChildren();
@@ -179,6 +181,31 @@ class MediaActivityCard extends HTMLElement {
             r.seeders != null || r.leechers != null ? (r.seeders ?? "—") + " / " + (r.leechers ?? "—") : null,
             langs, r.quality, r.rejections.join(" · ") || (r.rejected ? "Rejected" : "No rejection reported")])
             add(row,"td",value || "—");
+          if (canGrab) {
+            const cell = add(row,"td");
+            const button = add(cell,"button",r.grabStatus || "Download");
+            button.type = "button";
+            button.disabled = !r.grab_token || Boolean(r.grabStatus);
+            if (!r.grab_token) button.title = "Unavailable for this movie";
+            if (r.grabError) add(cell,"small",r.grabError);
+            button.onclick = async () => {
+              if (r.grabStatus) return;
+              if ((r.rejected || r.rejections.length) &&
+                  !window.confirm("Radarr flagged this release:\n" + r.rejections.join("\n") +
+                    "\n\nDownload " + r.title + " anyway?")) return;
+              r.grabStatus = "Sending…";
+              update();
+              try {
+                await this._hass.callWS({type:"radarr_sonarr_activity/grab_release",
+                  server_id:server, token:r.grab_token});
+                r.grabStatus = "Sent to Radarr";
+              } catch (error) {
+                r.grabStatus = "Check status";
+                r.grabError = error.message || "Check Radarr’s queue and search again.";
+              }
+              if (dialog.isConnected) update();
+            };
+          }
         }
         message.textContent = count + " of " + releases.length + " releases";
       };
