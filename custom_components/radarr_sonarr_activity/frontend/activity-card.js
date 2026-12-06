@@ -34,10 +34,12 @@ function titleStatus(items) {
   return ["unknown", label(item.state)];
 }
 
-function drawTitle(parent, items) {
+function drawTitle(parent, items, key, expanded, focusedKey) {
   const item = items[0];
-  const box = add(parent,"article");
-  const heading = add(box,"div");
+  const box = add(parent,"details");
+  box.dataset.key = key;
+  box.open = expanded.has(key);
+  const heading = add(box,"summary");
   heading.className = "heading";
   const poster = items.find(row => row.poster)?.poster;
   if (poster) {
@@ -46,12 +48,13 @@ function drawTitle(parent, items) {
     img.onerror = () => img.remove();
     img.src = poster;
   }
-  const caption = add(heading,"div");
+  const caption = add(heading,"span");
   add(caption,"strong",item.title);
   const [kind, status] = titleStatus(items);
   const episode = items.find(row => row.section === "queue")?.episode || item.episode;
   add(caption,"small",episode ? episode + " · " + status : status);
   heading.classList.add(kind);
+  if (key === focusedKey) heading.focus({preventScroll:true});
   for (const row of items) {
     const event = add(box,"div");
     event.className = "event";
@@ -119,13 +122,18 @@ class MediaActivityCard extends HTMLElement {
     }
   }
   render() {
+    const expanded = new Set(Array.from(this.shadowRoot.querySelectorAll("details[open]"), box => box.dataset.key));
+    const focusedKey = this.shadowRoot.activeElement?.closest("details")?.dataset.key;
     this.shadowRoot.innerHTML = `<style>
       :host{display:block;container-type:inline-size}ha-card{padding:16px}
       h2{font-size:19px;margin:0 0 12px}h3{margin:0 0 10px;font-size:16px}h4{margin:6px 0}
       .columns{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr));gap:16px;align-items:start}
       @container(max-width:415px){.columns{grid-template-columns:1fr}}
-      section,article{min-width:0}article{margin-bottom:12px;padding:8px;background:var(--secondary-background-color);border-radius:8px}
+      section,details{min-width:0}details{margin-bottom:12px;padding:8px;background:var(--secondary-background-color);border-radius:8px}
       .heading{display:flex;align-items:center;gap:8px;padding-bottom:7px;border-bottom:4px solid var(--divider-color)}
+      summary.heading{cursor:pointer;list-style:none}summary::-webkit-details-marker{display:none}
+      .heading::after{content:"";width:7px;height:7px;flex:none;margin-inline-start:auto;margin-inline-end:4px;border:solid currentColor;border-width:0 2px 2px 0;transform:rotate(45deg)}
+      details[open]>.heading::after{transform:rotate(225deg)}.heading:focus-visible{outline:2px solid var(--primary-color)}
       .heading img{width:48px;aspect-ratio:2/3;object-fit:cover;border-radius:4px}.heading strong,.event{overflow-wrap:anywhere}
       .queued{border-color:#834cc2}.downloaded{border-color:#008747}.unmonitored{border-color:#aaa}
       .missing,.attention{border-color:#e75050}.optional{border-color:#ffa600}.unreleased{border-color:#619be4}
@@ -151,7 +159,7 @@ class MediaActivityCard extends HTMLElement {
         if (!servers.has(key)) servers.set(key,[]);
         servers.get(key).push(source);
       }
-      for (const sources of servers.values()) {
+      for (const [serverId, sources] of servers) {
         if (servers.size > 1) add(column,"h4",sources[0].server);
         const titles = new Map();
         for (const source of sources) {
@@ -165,7 +173,9 @@ class MediaActivityCard extends HTMLElement {
             titles.get(key).push({...item, section:source.section});
           }
         }
-        for (const items of titles.values()) drawTitle(column,items);
+        for (const [titleId, items] of titles) {
+          drawTitle(column, items, JSON.stringify([app, serverId, titleId]), expanded, focusedKey);
+        }
       }
     }
   }
