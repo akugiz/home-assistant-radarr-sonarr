@@ -1,4 +1,5 @@
 const fields = {radarr:"Show Radarr movies", sonarr:"Show Sonarr TV shows", queue:"Show queue", history:"Show recent history"};
+const limitLabels = {max_movies:"Maximum movies (0 = all)", max_shows:"Maximum TV shows (0 = all)"};
 const filters = {
   activity:"Activity", missing:"Missing (monitored)", optional:"Missing (unmonitored)",
   unreleased:"Unreleased", queued:"Queued", downloaded:"Downloaded (monitored)",
@@ -83,11 +84,13 @@ class MediaActivityCard extends HTMLElement {
     this.filter = "activity";
     this.attachShadow({mode:"open"});
   }
-  static getStubConfig() { return {title:"Media activity", radarr:true, sonarr:true, queue:true, history:true}; }
+  static getStubConfig() { return {title:"Media activity", radarr:true, sonarr:true, queue:true, history:true, max_movies:0, max_shows:0}; }
   static getConfigForm() {
     return {schema:[{name:"title",selector:{text:{}}}, ...Object.keys(fields).map(name => ({
       name, default:true, selector:{boolean:{}},
-    }))], computeLabel:field => fields[field.name] || "Card title"};
+    })), ...Object.keys(limitLabels).map(name => ({
+      name, default:0, selector:{number:{min:0, max:1000, step:1, mode:"box"}},
+    }))], computeLabel:field => limitLabels[field.name] || fields[field.name] || "Card title"};
   }
   setConfig(config) {
     this.config = {...MediaActivityCard.getStubConfig(), ...config};
@@ -185,6 +188,17 @@ class MediaActivityCard extends HTMLElement {
     for (const app of ["radarr","sonarr"].filter(k => this.config[k])) {
       const column = add(columns,"section");
       add(column,"h3",app === "radarr" ? "Radarr · Movies" : "Sonarr · TV shows");
+      const limit = Number(app === "radarr" ? this.config.max_movies : this.config.max_shows);
+      let remaining = Number.isSafeInteger(limit) && limit > 0 ? limit : Infinity;
+      let totalTitles = 0;
+      let shownTitles = 0;
+      function visibleTitles(entries) {
+        totalTitles += entries.length;
+        const visible = entries.slice(0, remaining);
+        remaining -= visible.length;
+        shownTitles += visible.length;
+        return visible;
+      }
       if (this.data.missing.includes(app)) add(column,"p",`Connect ${label(app)} in Settings → Devices & services.`);
       const servers = new Map();
       for (const source of this.data.sources.filter(s => s.app === app)) {
@@ -200,7 +214,7 @@ class MediaActivityCard extends HTMLElement {
             if (source.error) { add(column,"p",source.error); continue; }
             const matches = source.rows.filter(row => row.category === this.filter);
             if (!matches.length) add(column,"small","No matching titles.");
-            for (const row of matches) {
+            for (const row of visibleTitles(matches)) {
               const box = add(column,"div");
               box.className = "library-title";
               const heading = add(box,"div");
@@ -232,10 +246,11 @@ class MediaActivityCard extends HTMLElement {
             titles.get(key).push({...item, section:source.section});
           }
         }
-        for (const [titleId, items] of titles) {
+        for (const [titleId, items] of visibleTitles([...titles])) {
           drawTitle(column, items, JSON.stringify([app, serverId, titleId]), expanded, focusedKey);
         }
       }
+      if (shownTitles < totalTitles) add(column,"small",`Showing ${shownTitles} of ${totalTitles} titles`);
     }
   }
   getCardSize() { return 5; }
