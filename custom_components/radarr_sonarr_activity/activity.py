@@ -181,22 +181,38 @@ async def library_source(hass, entry):
 GRABS = "radarr_sonarr_activity_grabs"
 
 
-async def movie_releases(hass, entry, movie_id, admin_id=None):
-    """Search the selected Radarr instance and return display fields only."""
+async def search_records(hass, entry, path, params):
+    """Read episode or release records from the configured server."""
     base = entry.data[CONF_URL].rstrip("/")
     if not base.endswith("/api/v3"):
         base += "/api/v3"
     session = async_get_clientsession(hass, entry.data.get(CONF_VERIFY_SSL, True))
     async with asyncio.timeout(90):
         async with session.get(
-            f"{base}/release", params={"movieId": movie_id},
+            f"{base}/{path}", params=params,
             headers={"X-Api-Key": entry.data[CONF_API_KEY]}, allow_redirects=False,
         ) as response:
             if response.status != 200:
-                raise ValueError(f"Radarr returned HTTP {response.status}")
-            releases = await response.json()
-    if not isinstance(releases, list):
-        raise ValueError("Invalid Radarr response")
+                raise ValueError(f"Server returned HTTP {response.status}")
+            rows = await response.json()
+    if not isinstance(rows, list):
+        raise ValueError("Invalid server response")
+    return rows
+
+
+async def series_episodes(hass, entry, series_id):
+    rows = await search_records(hass, entry, "episode", {"seriesId": series_id})
+    return sorted(
+        [{key: ep.get(key) for key in ("id", "seasonNumber", "episodeNumber", "title")}
+         for ep in rows if ep.get("seriesId") == series_id and ep.get("id")],
+        key=lambda ep: (ep["seasonNumber"], ep["episodeNumber"]),
+    )
+
+
+async def search_releases(hass, entry, media_id, admin_id=None, series_id=None):
+    tv = entry.domain == "sonarr"
+    field = "episodeId" if tv else "movieId"
+    releases = await search_records(hass, entry, "release", {field: media_id})
     result = []
     if admin_id:
         cache = hass.data.setdefault(GRABS, {})
@@ -209,10 +225,17 @@ async def movie_releases(hass, entry, movie_id, admin_id=None):
         record["quality"] = ((row.get("quality") or {}).get("quality") or {}).get("name")
         record["languages"] = [language["name"] for language in row.get("languages") or [] if language.get("name")]
         record["rejections"] = row.get("rejections") or []
+        if tv:
+            matches = row.get("mappedSeriesId") in (None, 0, series_id) and row.get("episodeRequested") is not False
+            if row.get("episodeIds"):
+                matches = matches and media_id in row["episodeIds"]
+            record["fullSeason"] = bool(row.get("fullSeason"))
+        else:
+            matches = row.get("mappedMovieId") in (None, 0, media_id)
         if (admin_id and row.get("guid") and row.get("indexerId")
-                and row.get("mappedMovieId") in (None, 0, movie_id)):
+                and matches):
             token = secrets.token_urlsafe(24)
-            payload = {"guid": row["guid"], "indexerId": row["indexerId"], "movieId": movie_id}
+            payload = {"guid": row["guid"], "indexerId": row["indexerId"], field: media_id}
             cache[token] = (now + 600, admin_id, entry.entry_id, payload)
             record["grab_token"] = token
         result.append(record)
@@ -235,6 +258,6 @@ async def grab_release(hass, entry, token, admin_id):
             allow_redirects=False,
         ) as response:
             if response.status == 404:
-                raise ValueError("Radarr’s search result expired. Search again.")
+                raise ValueError("Search result expired. Search again.")
             if not 200 <= response.status < 300:
-                raise ValueError(f"Radarr declined the download (HTTP {response.status}). Check its Activity and logs.")
+                raise ValueError(f"{entry.domain.capitalize()} declined the download (HTTP {response.status}). Check its Activity and logs.")
