@@ -1,0 +1,24 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Activity access",
+        "description": "Administrators already have access. Select any other Home Assistant users who can see movie and TV activity.",
+        "data": {
+          "allowed_viewers": "Allowed viewers"
+        }
+      },
+      "reconfigure": {
+        "title": "Activity access",
+        "description": "Administrators already have access. Select any other Home Assistant users who can see movie and TV activity.",
+        "data": {
+          "allowed_viewers": "Allowed viewers"
+        }
+      }
+    },
+    "abort": {
+      "already_configured": "Activity is already configured.",
+      "reconfigure_successful": "Allowed viewers updated."
+    }
+  }
+}

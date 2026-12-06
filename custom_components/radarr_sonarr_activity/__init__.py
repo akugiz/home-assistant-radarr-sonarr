@@ -1,0 +1,82 @@
+"""Standalone Radarr and Sonarr activity integration."""
+
+import logging
+from pathlib import Path
+
+import voluptuous as vol
+from homeassistant.components import websocket_api
+from homeassistant.components.http import StaticPathConfig
+from homeassistant.components.lovelace.const import LOVELACE_DATA
+from homeassistant.core import HomeAssistant
+
+from .activity import read_activity
+from .const import CARD_RESOURCE_URL, CARD_URL_PATH, DOMAIN, VIEWERS
+
+_LOGGER = logging.getLogger(__name__)
+
+
+async def _async_register_card_resource(hass: HomeAssistant) -> None:
+    """Add or update the card resource when Lovelace uses storage mode."""
+    lovelace_data = hass.data.get(LOVELACE_DATA)
+    resources = getattr(lovelace_data, "resources", None)
+
+    if resources is None or not hasattr(resources, "async_create_item"):
+        _LOGGER.warning(
+            "Could not automatically register the Seerr card resource. "
+            "Lovelace YAML mode requires adding %s as a module manually",
+            CARD_RESOURCE_URL,
+        )
+        return
+
+    await resources.async_get_info()
+    for item in resources.async_items():
+        current_url = item.get("url", "")
+        if current_url.split("?", 1)[0] != CARD_URL_PATH:
+            continue
+        if current_url != CARD_RESOURCE_URL or item.get("type") != "module":
+            await resources.async_update_item(
+                item["id"],
+                {"res_type": "module", "url": CARD_RESOURCE_URL},
+            )
+        return
+
+    await resources.async_create_item(
+        {"res_type": "module", "url": CARD_RESOURCE_URL}
+    )
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "radarr_sonarr_activity/activity",
+        vol.Required("apps"): vol.All([vol.In(["radarr", "sonarr"])], vol.Length(min=1, max=2)),
+        vol.Required("sections"): vol.All([vol.In(["queue", "history"])], vol.Length(min=1, max=2)),
+    }
+)
+@websocket_api.async_response
+async def websocket_activity(hass, connection, msg) -> None:
+    """Read media activity for administrators and allowed household members."""
+    viewers = hass.data.get(DOMAIN)
+    user = connection.user
+    if viewers is None or not user.is_active or not (user.is_admin or user.id in viewers):
+        connection.send_error(msg["id"], "unauthorized", "Ask an administrator to add you to Allowed viewers.")
+        return
+    connection.send_result(msg["id"], await read_activity(hass, msg["apps"], msg["sections"]))
+
+
+async def async_setup(hass, config):
+    await hass.http.async_register_static_paths([
+        StaticPathConfig("/radarr_sonarr_activity", str(Path(__file__).parent / "frontend"), True)
+    ])
+    websocket_api.async_register_command(hass, websocket_activity)
+    return True
+
+
+async def async_setup_entry(hass, entry):
+    await _async_register_card_resource(hass)
+    hass.data[DOMAIN] = frozenset(entry.data.get(VIEWERS, []))
+    return True
+
+
+async def async_unload_entry(hass, entry):
+    hass.data.pop(DOMAIN, None)
+    return True
