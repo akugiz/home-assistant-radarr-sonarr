@@ -9,6 +9,8 @@ A standalone, read-only dashboard card for movie and TV download queues, import 
 3. In **Settings → Devices & services → Add integration**, select **Radarr & Sonarr Activity**. Select the household members who can view activity. Administrators already have access. Change the list later under **Reconfigure**.
 4. Open **Edit dashboard → Add card → Radarr & Sonarr Activity**. The editor has switches for movies, TV, queue and history.
 
+Radarr movies and Sonarr series appear in separate columns, stacked on narrow cards. Each title groups its recent events under a cover and a labelled status line. TV event lines include the episode number when available. Colours reflect the queue, file and availability information returned for the displayed activity. Posters use public HTTPS artwork when available.
+
 The card fetches activity when opened and every 30 seconds. Each server shows up to 15 queue items and its 15 latest history events. Queue details include available progress, ETA and import messages. History shows grabs, imports and failures, with timestamps.
 
 ## Manual dashboard YAML
@@ -22,4 +24,4 @@ queue: true
 history: true
 ```
 
-The integration registers the JavaScript module automatically for dashboards with storage-managed resources. For YAML-managed resources, add `/radarr_sonarr_activity/activity-card.js?v=1.0.0` as a module. If you tried the activity card from the Seerr development branch, change its dashboard type to the one above and select viewers in this integration.
+The integration registers the JavaScript module automatically for dashboards with storage-managed resources. For YAML-managed resources, add `/radarr_sonarr_activity/activity-card.js?v=1.1.0` as a module. If you tried the activity card from the Seerr development branch, change its dashboard type to the one above and select viewers in this integration.

@@ -3,4 +3,4 @@
 DOMAIN = "radarr_sonarr_activity"
 VIEWERS = "allowed_viewers"
 CARD_URL_PATH = "/radarr_sonarr_activity/activity-card.js"
-CARD_RESOURCE_URL = f"{CARD_URL_PATH}?v=1.0.0"
+CARD_RESOURCE_URL = f"{CARD_URL_PATH}?v=1.1.0"

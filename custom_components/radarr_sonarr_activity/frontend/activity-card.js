@@ -10,6 +10,65 @@ function label(value) {
   return events[value] || (value ? value[0].toUpperCase() + value.slice(1) : "Unknown");
 }
 
+function add(parent, tag, text = "") {
+  const node = document.createElement(tag);
+  node.textContent = text;
+  parent.append(node);
+  return node;
+}
+
+function titleStatus(items) {
+  const queue = items.find(row => row.section === "queue");
+  if (queue) {
+    if (queue.state === "importBlocked" || ["error", "warning"].includes(queue.severity))
+      return ["attention", label(queue.state === "importBlocked" ? queue.state : queue.severity)];
+    return ["queued", "Queued · " + label(queue.state)];
+  }
+  const item = items[0];
+  const monitored = item.monitored === true ? " (monitored)" : item.monitored === false ? " (unmonitored)" : "";
+  if (item.has_file === true) return [item.monitored === false ? "unmonitored" : "downloaded", "Downloaded" + monitored];
+  if (item.released === false) return ["unreleased", "Unreleased"];
+  if (item.has_file === false) return [item.monitored === false ? "optional" : "missing", "Missing" + monitored];
+  if (["movieFolderImported","seriesFolderImported","downloadFolderImported"].includes(item.state))
+    return ["downloaded", "Imported"];
+  return ["unknown", label(item.state)];
+}
+
+function drawTitle(parent, items) {
+  const item = items[0];
+  const box = add(parent,"article");
+  const heading = add(box,"div");
+  heading.className = "heading";
+  const poster = items.find(row => row.poster)?.poster;
+  if (poster) {
+    const img = add(heading,"img");
+    img.alt = ""; img.loading = "lazy"; img.referrerPolicy = "no-referrer";
+    img.onerror = () => img.remove();
+    img.src = poster;
+  }
+  const caption = add(heading,"div");
+  add(caption,"strong",item.title);
+  const [kind, status] = titleStatus(items);
+  const episode = items.find(row => row.section === "queue")?.episode || item.episode;
+  add(caption,"small",episode ? episode + " · " + status : status);
+  heading.classList.add(kind);
+  for (const row of items) {
+    const event = add(box,"div");
+    event.className = "event";
+    const text = [row.episode, label(row.state)].filter(Boolean);
+    if (row.percent != null) text.push(row.percent + "%");
+    if (row.eta) text.push(row.eta + " left");
+    add(event,"span",text.join(" · "));
+    if (row.date) add(event,"small",new Date(row.date).toLocaleString());
+    if (row.percent != null) {
+      const bar = add(event,"progress");
+      bar.max = 100; bar.value = row.percent; bar.setAttribute("aria-label","Download progress");
+    }
+    if (row.messages?.length || ["error","warning"].includes(row.severity))
+      add(event,"small",row.messages?.join(" · ") || label(row.severity)).className = "warning";
+  }
+}
+
 class MediaActivityCard extends HTMLElement {
   constructor() {
     super();
@@ -61,47 +120,53 @@ class MediaActivityCard extends HTMLElement {
   }
   render() {
     this.shadowRoot.innerHTML = `<style>
-      ha-card{display:block;padding:16px}h2{font-size:19px;margin:0 0 12px}
-      h3{margin:16px 0 5px;font-size:15px}p{margin:6px 0}article{padding:9px 0;border-top:1px solid var(--divider-color)}
-      strong,small{display:block;overflow-wrap:anywhere}small,p{color:var(--secondary-text-color);line-height:1.45}
+      :host{display:block;container-type:inline-size}ha-card{padding:16px}
+      h2{font-size:19px;margin:0 0 12px}h3{margin:0 0 10px;font-size:16px}h4{margin:6px 0}
+      .columns{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr));gap:16px;align-items:start}
+      @container(max-width:415px){.columns{grid-template-columns:1fr}}
+      section,article{min-width:0}article{margin-bottom:12px;padding:8px;background:var(--secondary-background-color);border-radius:8px}
+      .heading{display:flex;align-items:center;gap:8px;padding-bottom:7px;border-bottom:4px solid var(--divider-color)}
+      .heading img{width:48px;aspect-ratio:2/3;object-fit:cover;border-radius:4px}.heading strong,.event{overflow-wrap:anywhere}
+      .queued{border-color:#834cc2}.downloaded{border-color:#008747}.unmonitored{border-color:#aaa}
+      .missing,.attention{border-color:#e75050}.optional{border-color:#ffa600}.unreleased{border-color:#619be4}
+      .event{padding:5px 0 2px;font-size:13px}.event+.event{border-top:1px solid var(--divider-color)}
+      small,p{display:block;color:var(--secondary-text-color);line-height:1.45}p{margin:5px 0}
       .warning{color:var(--warning-color)}progress{width:100%;height:6px;accent-color:var(--primary-color)}
     </style><ha-card></ha-card>`;
     const card = this.shadowRoot.querySelector("ha-card");
-    function add(parent, tag, text) {
-      const node = document.createElement(tag);
-      node.textContent = text;
-      parent.append(node);
-      return node;
-    }
     add(card,"h2",this.config.title);
     if (this.error || !this.data) {
       add(card,"p",this.error || "Loading activity…");
       return;
     }
-    for (const app of this.data.missing) add(card,"p",`Connect ${label(app)} in Home Assistant under Settings → Devices & services.`);
-    for (const source of this.data.sources) {
-      const queue = source.section === "queue";
-      const server = source.server.toLowerCase() === source.app ? label(source.app) : label(source.app) + " · " + source.server;
-      add(card,"h3",server + (queue ? " · Queue" : " · Recent history"));
-      if (source.error) { add(card,"p",source.error); continue; }
-      if (!source.rows.length) add(card,"p",queue ? "Queue is empty." : "No recent events.");
-      for (const item of source.rows) {
-        const row = add(card,"article","");
-        add(row,"strong",item.title);
-        const info = [label(item.state)];
-        if (queue && item.percent != null) info.push(item.percent + "%");
-        if (item.eta) info.push(item.eta + " left");
-        if (item.date) info.push(new Date(item.date).toLocaleString());
-        add(row,"small",info.join(" · "));
-        if (queue && item.percent != null) {
-          const bar = add(row,"progress","");
-          bar.max = 100; bar.value = item.percent; bar.setAttribute("aria-label","Download progress");
-        }
-        if (item.messages?.length || ["warning","error"].includes(item.severity)) {
-          add(row,"small",item.messages?.join(" · ") || label(item.severity)).className = "warning";
-        }
+    const columns = add(card,"div");
+    columns.className = "columns";
+    for (const app of ["radarr","sonarr"].filter(k => this.config[k])) {
+      const column = add(columns,"section");
+      add(column,"h3",app === "radarr" ? "Radarr · Movies" : "Sonarr · TV shows");
+      if (this.data.missing.includes(app)) add(column,"p",`Connect ${label(app)} in Settings → Devices & services.`);
+      const servers = new Map();
+      for (const source of this.data.sources.filter(s => s.app === app)) {
+        const key = source.server_id || source.server;
+        if (!servers.has(key)) servers.set(key,[]);
+        servers.get(key).push(source);
       }
-      if (source.total > source.rows.length) add(card,"small",`Showing ${source.rows.length} of ${source.total}`);
+      for (const sources of servers.values()) {
+        if (servers.size > 1) add(column,"h4",sources[0].server);
+        const titles = new Map();
+        for (const source of sources) {
+          const section = source.section === "queue" ? "Queue" : "Recent history";
+          if (source.error) { add(column,"p",section + ": " + source.error); continue; }
+          if (!source.rows.length) add(column,"small",section + " is empty.");
+          if (source.total > source.rows.length) add(column,"small",section + ": showing " + source.rows.length + " of " + source.total);
+          for (const item of source.rows) {
+            const key = item.media_id ?? item.title;
+            if (!titles.has(key)) titles.set(key,[]);
+            titles.get(key).push({...item, section:source.section});
+          }
+        }
+        for (const items of titles.values()) drawTitle(column,items);
+      }
     }
   }
   getCardSize() { return 5; }
