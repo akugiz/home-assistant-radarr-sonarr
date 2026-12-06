@@ -1,0 +1,25 @@
+# Radarr & Sonarr Activity for Home Assistant
+
+A standalone, read-only dashboard card for movie and TV download queues, import warnings and recent history. It uses Home Assistant’s built-in Radarr and Sonarr connections. You can use either service or both.
+
+## Install
+
+1. In Home Assistant, open **Settings → Devices & services → Add integration**. Set up **Radarr** and/or **Sonarr** with the corresponding server URL and API key.
+2. In **HACS → Custom repositories**, add `https://github.com/akugiz/home-assistant-radarr-sonarr` under **Integration**. Download **Radarr & Sonarr Activity** and restart Home Assistant.
+3. In **Settings → Devices & services → Add integration**, select **Radarr & Sonarr Activity**. Select the household members who can view activity. Administrators already have access. Change the list later under **Reconfigure**.
+4. Open **Edit dashboard → Add card → Radarr & Sonarr Activity**. The editor has switches for movies, TV, queue and history.
+
+The card fetches activity when opened and every 30 seconds. Each server shows up to 15 queue items and its 15 latest history events. Queue details include available progress, ETA and import messages. History shows grabs, imports and failures, with timestamps.
+
+## Manual dashboard YAML
+
+```yaml
+type: custom:radarr-sonarr-activity-card
+title: Media activity
+radarr: true
+sonarr: true
+queue: true
+history: true
+```
+
+The integration registers the JavaScript module automatically for dashboards with storage-managed resources. For YAML-managed resources, add `/radarr_sonarr_activity/activity-card.js?v=1.0.0` as a module. If you tried the activity card from the Seerr development branch, change its dashboard type to the one above and select viewers in this integration.
