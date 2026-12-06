@@ -1,10 +1,28 @@
 """Read queue and history from Home Assistant's configured Radarr/Sonarr servers."""
 
 import asyncio
+from urllib.parse import urlsplit
 
 from aiohttp import ClientError
 from homeassistant.const import CONF_API_KEY, CONF_URL, CONF_VERIFY_SSL
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+
+
+def poster_url(media):
+    """Use public artwork supplied by the service, never its authenticated local URL."""
+    candidates = [media.get("remotePoster")]
+    candidates.extend(image.get("remoteUrl") for image in media.get("images") or []
+                      if image.get("coverType") == "poster")
+    for url in candidates:
+        if isinstance(url, str):
+            try:
+                parts = urlsplit(url)
+            except ValueError:
+                continue
+            if (parts.scheme == "https" and parts.hostname and not parts.username
+                    and not parts.password and not parts.query and not parts.fragment):
+                return url
+    return None
 
 
 def activity_row(record, section):
@@ -12,10 +30,20 @@ def activity_row(record, section):
     series = record.get("series") or {}
     episode = record.get("episode") or {}
     title = movie.get("title") or series.get("title") or record.get("sourceTitle") or record.get("title") or "Unknown title"
+    media = movie or series
+    base = {
+        "title": title,
+        "media_id": media.get("id") or record.get("movieId") or record.get("seriesId"),
+        "poster": poster_url(media),
+        "episode": None,
+        "monitored": movie.get("monitored") if movie else episode.get("monitored"),
+        "has_file": movie.get("hasFile") if movie else episode.get("hasFile", record.get("episodeHasFile")),
+        "released": movie.get("isAvailable") if movie else None,
+    }
     if episode.get("seasonNumber") is not None and episode.get("episodeNumber") is not None:
-        title += f" · S{episode['seasonNumber']:02}E{episode['episodeNumber']:02}"
+        base["episode"] = f"S{episode['seasonNumber']:02}E{episode['episodeNumber']:02}"
     if section == "history":
-        return {"title": title, "state": record.get("eventType"), "date": record.get("date")}
+        return {**base, "state": record.get("eventType"), "date": record.get("date")}
 
     size, left = record.get("size"), record.get("sizeleft")
     percent = None
@@ -26,7 +54,7 @@ def activity_row(record, section):
     messages = [record["errorMessage"]] if record.get("errorMessage") else []
     for group in record.get("statusMessages") or []:
         messages.extend(group.get("messages") or [])
-    return {"title": title, "state": state, "percent": percent, "eta": record.get("timeleft"),
+    return {**base, "state": state, "percent": percent, "eta": record.get("timeleft"),
             "severity": record.get("trackedDownloadStatus"), "messages": messages}
 
 
@@ -40,7 +68,7 @@ async def fetch_section(hass, entry, section):
     params.update({"includeMovie": "true"} if app == "radarr" else {"includeSeries": "true", "includeEpisode": "true"})
     if section == "history":
         params.update(sortKey="date", sortDirection="descending")
-    result = {"app": app, "server": entry.title, "section": section}
+    result = {"app": app, "server": entry.title, "server_id": entry.entry_id, "section": section}
     try:
         session = async_get_clientsession(hass, entry.data.get(CONF_VERIFY_SSL, True))
         async with asyncio.timeout(12):
